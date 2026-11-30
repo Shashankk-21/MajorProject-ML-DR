@@ -40,6 +40,7 @@ LOCKED_FILES: tuple[str, ...] = (
     "notebooks/stepzero/stepzero_lib.py",
     "notebooks/stepzero/timing_probe.py",
     "evaluation/bootstrap.py",
+    "evaluation/export_validation.py",
     "evaluation/evaluate.py",
     "evaluation/metrics.py",
     "notebooks/runner/run_queue.py",

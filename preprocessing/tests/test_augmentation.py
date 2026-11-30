@@ -41,9 +41,9 @@ def test_train_pipeline_has_only_conservative_transforms() -> None:
     assert brightness_contrast.brightness_limit == (-0.15, 0.15)
     assert brightness_contrast.contrast_limit == (-0.15, 0.15)
     assert brightness_contrast.p == 0.5
-    assert hue_saturation_value.hue_shift_limit == 5
-    assert hue_saturation_value.sat_shift_limit == 10
-    assert hue_saturation_value.val_shift_limit == 10
+    assert hue_saturation_value.hue_shift_limit == (-5.0, 5.0)
+    assert hue_saturation_value.sat_shift_limit == (-10.0, 10.0)
+    assert hue_saturation_value.val_shift_limit == (-10.0, 10.0)
     assert hue_saturation_value.p == 0.3
 
     excluded = {

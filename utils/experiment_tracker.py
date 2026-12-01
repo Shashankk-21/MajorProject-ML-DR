@@ -337,7 +337,12 @@ class ExperimentTracker:
             logger.warning("tracker already started (run %s); start() ignored", self.run_id)
             return self.run_id
         cfg = dict(cfg)
-        name = run_name(cfg)
+        name_override = cfg.get("wandb-run-name")
+        name = (
+            name_override.strip()
+            if isinstance(name_override, str) and name_override.strip()
+            else run_name(cfg)
+        )
         nr = cfg.get("num-rounds")
         self.num_rounds = nr if isinstance(nr, int) and not isinstance(nr, bool) else None
         resume = resume_run_id if isinstance(resume_run_id, str) and resume_run_id else None
@@ -375,6 +380,20 @@ class ExperimentTracker:
             self.mode = "noop"
         self.run_id = rid if isinstance(rid, str) and rid else run_id
         return self.run_id
+
+    def update_config(self, values: Mapping[str, Any]) -> None:
+        """Add derived, non-secret metadata to an already-started W&B run."""
+        if self.run is None or not values:
+            return
+        try:
+            self.run.config.update(dict(values), allow_val_change=True)
+        except TypeError:
+            try:
+                self.run.config.update(dict(values))
+            except Exception:
+                logger.exception("wandb config update failed; continuing")
+        except Exception:
+            logger.exception("wandb config update failed; continuing")
 
     # -- logging (never raises) ----------------------------------------------
     def _names(self) -> Optional[Tuple[str, ...]]:

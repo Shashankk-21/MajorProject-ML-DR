@@ -438,7 +438,11 @@ def build_pooled_dataloaders(
 
 
 def _prepare_class_weights(
-    train_loader: DataLoader, val_loader: DataLoader
+    train_loader: DataLoader,
+    val_loader: DataLoader,
+    *,
+    class_weight_mode: str = "inverse-frequency",
+    effective_number_beta: float = 0.9999,
 ) -> Tuple[np.ndarray, torch.Tensor]:
     """Validate the pooled labels and compute the class weights.
 
@@ -485,9 +489,35 @@ def _prepare_class_weights(
             val_absent,
         )
 
-    # Single call site for the compute_class_weights contract: it takes
-    # the pooled train labels and returns one weight per class.
-    weights_np = np.asarray(compute_class_weights(train_labels), dtype=np.float64)
+    if class_weight_mode == "inverse-frequency":
+        # Preserve the existing centralized weighting behaviour for callers
+        # that do not explicitly request the new experiment.
+        weights_np = np.asarray(compute_class_weights(train_labels), dtype=np.float64)
+    elif class_weight_mode == "effective-number":
+        if isinstance(effective_number_beta, (bool, np.bool_)):
+            raise ValueError("effective_number_beta must be a number strictly between 0 and 1.")
+        try:
+            beta = float(effective_number_beta)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("effective_number_beta must be a number strictly between 0 and 1.") from exc
+        if not np.isfinite(beta) or not 0.0 < beta < 1.0:
+            raise ValueError(
+                f"effective_number_beta must be strictly between 0 and 1; got {effective_number_beta!r}."
+            )
+
+        counts_float = class_counts.astype(np.float64)
+        # Numerically stable form of 1 - beta**n_c.
+        effective_numbers = -np.expm1(counts_float * np.log(beta))
+        raw_weights = (1.0 - beta) / effective_numbers
+
+        # Normalize to expected loss weight 1 under the pooled TRAIN distribution.
+        expected_raw_weight = float(np.dot(counts_float, raw_weights) / counts_float.sum())
+        weights_np = raw_weights / expected_raw_weight
+    else:
+        raise ValueError(
+            "class_weight_mode must be 'inverse-frequency' or 'effective-number'; "
+            f"got {class_weight_mode!r}."
+        )
     class_weights = torch.as_tensor(weights_np, dtype=torch.float32)
 
     if tuple(class_weights.shape) != (NUM_DR_GRADES,):
@@ -549,8 +579,15 @@ def run_centralized_training(
     patience: int = 5,
     label_smoothing: float = 0.1,
     seed: int = 42,
+    class_weight_mode: str = "inverse-frequency",
+    effective_number_beta: float = 0.9999,
+    experiment_id: Optional[str] = None,
+    git_commit: Optional[str] = None,
+    git_parent: Optional[str] = None,
+    git_branch: Optional[str] = None,
     wandb_run_id: Optional[str] = None,
     on_epoch_end: Optional[Callable[[int, Dict[str, float]], None]] = None,
+    on_class_weights_ready: Optional[Callable[[Dict[str, Any]], None]] = None,
 ) -> Dict[str, Any]:
     """Run (or resume) Experiment 1 end-to-end: validate, pool data,
     compute class weights, build the frozen-backbone + LoRA model, train
@@ -654,11 +691,32 @@ def run_centralized_training(
         )
     extra_generators = {_SHUFFLE_GENERATOR_KEY: shuffle_generator}
 
-    class_counts, class_weights = _prepare_class_weights(train_loader, val_loader)
+    class_counts, class_weights = _prepare_class_weights(
+        train_loader,
+        val_loader,
+        class_weight_mode=class_weight_mode,
+        effective_number_beta=effective_number_beta,
+    )
     logger.info(
         "run_centralized_training: pooled train=%d val=%d",
         len(train_loader.dataset), len(val_loader.dataset),
     )
+
+    weight_metadata = {
+        "class-weight-mode": class_weight_mode,
+        "effective-number-beta": (
+            float(effective_number_beta) if class_weight_mode == "effective-number" else None
+        ),
+        "pooled-train-class-counts": [int(c) for c in class_counts],
+        "class-weight-vector": [float(w) for w in class_weights.tolist()],
+    }
+    if on_class_weights_ready is not None:
+        try:
+            on_class_weights_ready(weight_metadata)
+        except Exception:
+            logger.exception(
+                "run_centralized_training: class-weight metadata callback failed; continuing."
+            )
 
     model = create_coatnet_lora_model(
         lora_rank=lora_rank, lora_alpha=lora_alpha,
@@ -696,7 +754,7 @@ def run_centralized_training(
     )
 
     run_config: Dict[str, Any] = {
-        "experiment_id": _EXPERIMENT_ID,
+        "experiment_id": experiment_id or _EXPERIMENT_ID,
         "model_name": MODEL_NAME,
         "lora_rank": lora_rank,
         "lora_alpha": lora_alpha,
@@ -714,6 +772,14 @@ def run_centralized_training(
         "patience": patience,
         "label_smoothing": label_smoothing,
         "seed": seed,
+        "class_weight_mode": class_weight_mode,
+        "effective_number_beta": (
+            float(effective_number_beta) if class_weight_mode == "effective-number" else None
+        ),
+        "class_weight_vector": [float(w) for w in class_weights.tolist()],
+        "git_commit": git_commit,
+        "git_parent": git_parent,
+        "git_branch": git_branch,
         "pooled_train_class_counts": [int(c) for c in class_counts],
         "manifest_sha256": dict(manifest_sha256),
     }

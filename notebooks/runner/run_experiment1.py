@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import subprocess
 import sys
 import traceback
 from pathlib import Path
@@ -56,11 +57,36 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
 
 
 def build_run(args: argparse.Namespace) -> Tuple[Dict[str, Any], Dict[str, Any]]:
-    """(cfg, run_centralized_training kwargs) for this invocation."""
+    """Build the isolated effective-number centralized experiment."""
     cfg = loader.load_experiment_config(
         1, manifest_root=args.manifest_root, checkpoint_root=args.checkpoint_root, env={},
         config_dir=args.config_dir, dry_run=args.dry_run)
+
+    def git_value(*parts: str) -> str:
+        return subprocess.check_output(
+            ["git", *parts], cwd=REPO_ROOT, text=True
+        ).strip()
+
+    suffix = "-dryrun" if args.dry_run else ""
+    cfg.update({
+        "experiment-id": f"exp1-effective-number-v1{suffix}",
+        "wandb-run-name": f"exp1-effective-number-beta9999-v1{suffix}",
+        "centralized-class-weight-mode": "effective-number",
+        "effective-number-beta": 0.9999,
+        "git-commit": git_value("rev-parse", "HEAD"),
+        "git-parent": git_value("rev-parse", "HEAD^"),
+        "git-branch": git_value("branch", "--show-current"),
+    })
+
     kwargs = loader.to_centralized_kwargs(cfg)
+    kwargs.update({
+        "class_weight_mode": cfg["centralized-class-weight-mode"],
+        "effective_number_beta": cfg["effective-number-beta"],
+        "experiment_id": cfg["experiment-id"],
+        "git_commit": cfg["git-commit"],
+        "git_parent": cfg["git-parent"],
+        "git_branch": cfg["git-branch"],
+    })
     if args.dry_run:
         kwargs["max_epochs"] = args.max_epochs
     return cfg, kwargs
@@ -74,8 +100,17 @@ def run(args: argparse.Namespace) -> Dict[str, Any]:
 
     tracker, run_id = start_centralized(cfg, kwargs["checkpoint_dir"])
     callback = make_epoch_callback(tracker)
+
+    def on_class_weights_ready(metadata: Dict[str, Any]) -> None:
+        tracker.update_config(metadata)
+
     try:
-        result = run_centralized_training(**kwargs, wandb_run_id=run_id, on_epoch_end=callback)
+        result = run_centralized_training(
+            **kwargs,
+            wandb_run_id=run_id,
+            on_epoch_end=callback,
+            on_class_weights_ready=on_class_weights_ready,
+        )
     except BaseException as exc:
         tracker.finish(None, exc)
         raise

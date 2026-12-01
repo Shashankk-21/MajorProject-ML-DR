@@ -64,6 +64,12 @@ def historical_transform_semantic_sha256() -> str:
     return hashlib.sha256(encoded).hexdigest()
 
 
+def _get_historical_eval_transforms() -> Any:
+    from preprocessing.augmentation import get_eval_transforms
+
+    return get_eval_transforms(mean=IMAGENET_MEAN, std=IMAGENET_STD)
+
+
 def filter_validation_manifest(manifest: Any, client: str) -> Any:
     """Return only validation rows and fail loudly for missing validation data."""
     required = ("image_id", "cached_image_path", "patient_id", "label", "split")
@@ -267,12 +273,11 @@ def run_validation_inference(
     import pandas as pd
     from torch.utils.data import DataLoader, SequentialSampler
 
-    from preprocessing.augmentation import get_eval_transforms
     from preprocessing.dataset import DRDataset
     from training.local_trainer import run_validation_epoch
 
     frames = []
-    historical_transform = get_eval_transforms(mean=IMAGENET_MEAN, std=IMAGENET_STD)
+    historical_transform = _get_historical_eval_transforms()
     for client in CLIENTS:
         path = manifest_paths[client]
         manifest = pd.read_csv(path)

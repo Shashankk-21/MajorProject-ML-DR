@@ -7,7 +7,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 from PIL import Image
 
-from preprocessing.augmentation import get_train_transforms
+from preprocessing.augmentation import COATNET_1_MEAN, COATNET_1_STD, get_train_transforms
 from preprocessing.image_processing import run_offline_pipeline
 
 
@@ -38,7 +38,7 @@ def load_rgb(path: Path) -> np.ndarray:
 
 def tensor_to_display_image(tensor) -> np.ndarray:
     """
-    Convert ImageNet-normalized CHW tensor back to displayable HWC RGB.
+    Convert CoAtNet-1-normalized CHW tensor back to displayable HWC RGB.
 
     This is ONLY for visualization. It does not modify the actual pipeline.
     """
@@ -47,8 +47,8 @@ def tensor_to_display_image(tensor) -> np.ndarray:
     if arr.shape != (3, 224, 224):
         raise ValueError(f"Unexpected tensor shape: {arr.shape}")
 
-    mean = np.array([0.485, 0.456, 0.406], dtype=np.float32)[:, None, None]
-    std = np.array([0.229, 0.224, 0.225], dtype=np.float32)[:, None, None]
+    mean = np.array(COATNET_1_MEAN, dtype=np.float32)[:, None, None]
+    std = np.array(COATNET_1_STD, dtype=np.float32)[:, None, None]
 
     arr = arr * std + mean
     arr = np.clip(arr, 0.0, 1.0)

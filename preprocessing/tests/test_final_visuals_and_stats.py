@@ -4,7 +4,7 @@ import matplotlib.pyplot as plt
 from PIL import Image
 from pathlib import Path
 from preprocessing.image_processing import run_offline_pipeline
-from preprocessing.augmentation import get_train_transforms
+from preprocessing.augmentation import COATNET_1_MEAN, COATNET_1_STD, get_train_transforms
 
 DATA_ROOT = Path(r"C:\MajorProject - Datasets")
 
@@ -39,8 +39,8 @@ def generate_client_grid(client, raw_path_str):
     axes[1].imshow(proc_img)
     axes[1].set_title(f"Processed\n{proc_img.shape[:2]}")
     
-    mean = np.array([0.485, 0.456, 0.406])
-    std = np.array([0.229, 0.224, 0.225])
+    mean = np.array(COATNET_1_MEAN)
+    std = np.array(COATNET_1_STD)
     
     for i in range(2, 4):
         aug_tensor = transform(image=proc_img)["image"]
@@ -72,8 +72,8 @@ def generate_50_aug_stress_test():
     proc_img, _ = run_offline_pipeline(raw_img)
     transform = get_train_transforms()
     
-    mean = np.array([0.485, 0.456, 0.406])
-    std = np.array([0.229, 0.224, 0.225])
+    mean = np.array(COATNET_1_MEAN)
+    std = np.array(COATNET_1_STD)
     
     fig, axes = plt.subplots(5, 10, figsize=(20, 10))
     axes = axes.flatten()

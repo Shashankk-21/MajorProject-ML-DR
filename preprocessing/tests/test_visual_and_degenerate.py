@@ -4,7 +4,7 @@ import torch
 from PIL import Image
 from pathlib import Path
 from preprocessing.image_processing import run_offline_pipeline
-from preprocessing.augmentation import get_train_transforms
+from preprocessing.augmentation import COATNET_1_MEAN, COATNET_1_STD, get_train_transforms
 
 def generate_visual_grid():
     print("\n" + "=" * 60)
@@ -31,8 +31,8 @@ def generate_visual_grid():
     axes[1].set_title(f"Processed (Offline)\n{proc_img.shape[:2]}")
     
     # Generate 3 stochastic training augmentations
-    mean = np.array([0.485, 0.456, 0.406])
-    std = np.array([0.229, 0.224, 0.225])
+    mean = np.array(COATNET_1_MEAN)
+    std = np.array(COATNET_1_STD)
     
     for i in range(2, 5):
         aug_tensor = transform(image=proc_img)["image"]

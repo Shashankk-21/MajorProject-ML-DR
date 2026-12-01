@@ -5,6 +5,7 @@ from evaluation import metrics
 from evaluation.export_validation import (
     HISTORICAL_TRANSFORM_CONFIG,
     HISTORICAL_TRANSFORM_SOURCE_SHA256,
+    _get_historical_eval_transforms,
     compare_validation_exports,
     filter_validation_manifest,
     fixed_five_class_macro_f1,
@@ -142,3 +143,6 @@ def test_historical_transform_configuration_and_hash_are_pinned():
     assert historical_transform_semantic_sha256() == (
         "d14f557372e4369e2a9dea1cb4a903e5625a270d6b0ce531efcd011934f8e0cd"
     )
+    normalize = _get_historical_eval_transforms().transforms[0]
+    assert tuple(normalize.mean) == (0.485, 0.456, 0.406)
+    assert tuple(normalize.std) == (0.229, 0.224, 0.225)

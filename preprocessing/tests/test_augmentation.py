@@ -3,8 +3,8 @@ import numpy as np
 import torch
 
 from preprocessing.augmentation import (
-    IMAGENET_MEAN,
-    IMAGENET_STD,
+    COATNET_1_MEAN,
+    COATNET_1_STD,
     get_eval_transforms,
     get_train_transforms,
 )
@@ -45,6 +45,8 @@ def test_train_pipeline_has_only_conservative_transforms() -> None:
     assert hue_saturation_value.sat_shift_limit == (-10.0, 10.0)
     assert hue_saturation_value.val_shift_limit == (-10.0, 10.0)
     assert hue_saturation_value.p == 0.3
+    assert tuple(transforms[4].mean) == COATNET_1_MEAN
+    assert tuple(transforms[4].std) == COATNET_1_STD
 
     excluded = {
         "GaussianBlur",
@@ -70,8 +72,8 @@ def test_eval_transform_remains_normalization_only_and_deterministic() -> None:
     transform = get_eval_transforms()
     names = [type(operation).__name__ for operation in transform.transforms]
     assert names == ["Normalize", "ToTensorV2"]
-    assert tuple(transform.transforms[0].mean) == IMAGENET_MEAN
-    assert tuple(transform.transforms[0].std) == IMAGENET_STD
+    assert tuple(transform.transforms[0].mean) == COATNET_1_MEAN
+    assert tuple(transform.transforms[0].std) == COATNET_1_STD
 
     image = _sample_image()
     first = transform(image=image)["image"]
@@ -80,3 +82,16 @@ def test_eval_transform_remains_normalization_only_and_deterministic() -> None:
     assert first.shape == (3, 224, 224)
     assert first.dtype == torch.float32
     assert torch.equal(first, second)
+
+
+def test_train_and_eval_transforms_preserve_explicit_normalization_overrides() -> None:
+    mean = (0.25, 0.35, 0.45)
+    std = (0.4, 0.5, 0.6)
+
+    train_normalize = get_train_transforms(mean=mean, std=std).transforms[4]
+    eval_normalize = get_eval_transforms(mean=mean, std=std).transforms[0]
+
+    assert tuple(train_normalize.mean) == mean
+    assert tuple(train_normalize.std) == std
+    assert tuple(eval_normalize.mean) == mean
+    assert tuple(eval_normalize.std) == std

@@ -9,9 +9,8 @@ Finalized scope (Design Doc Part 1, Step 4 & Part 2, "DATALOADER" stage):
       the TRAIN split only, never to validation or test, for any client.
     - get_eval_transforms(): normalization only -- applied to ALL splits
       (val, test, and train, in addition to get_train_transforms()).
-    - IMAGENET_MEAN / IMAGENET_STD: defined once here (Part 3), imported
-      by dataset.py / build_dataset.py wherever normalization stats are
-      needed.
+    - COATNET_1_MEAN / COATNET_1_STD: the pretrained CoAtNet-1
+      normalization defaults, shared by training and evaluation transforms.
 
 Boundary: this module contains only per-image transform *definitions*
 (Albumentations Compose objects). It has no manifest, split, Dataset, or
@@ -84,20 +83,18 @@ from albumentations.pytorch import ToTensorV2
 from .image_processing import DEFAULT_CLAHE_TILE_GRID_SIZE, apply_clahe
 
 __all__ = [
-    "IMAGENET_MEAN",
-    "IMAGENET_STD",
+    "COATNET_1_MEAN",
+    "COATNET_1_STD",
     "get_train_transforms",
     "get_eval_transforms",
     "RandomClahe",
 ]
 
 # ---------------------------------------------------------------------------
-# Shared normalization constants (Part 1, Step 6: "ImageNet mean/std --
-# keep, don't compute custom stats"). Defined once here; import these from
-# dataset.py / build_dataset.py rather than redefining them.
+# Pretrained timm coatnet_1_rw_224 normalization defaults.
 # ---------------------------------------------------------------------------
-IMAGENET_MEAN: Tuple[float, float, float] = (0.485, 0.456, 0.406)
-IMAGENET_STD: Tuple[float, float, float] = (0.229, 0.224, 0.225)
+COATNET_1_MEAN: Tuple[float, float, float] = (0.5, 0.5, 0.5)
+COATNET_1_STD: Tuple[float, float, float] = (0.5, 0.5, 0.5)
 
 # ---------------------------------------------------------------------------
 # Parameters for the active conservative training pipeline.
@@ -223,8 +220,8 @@ def get_train_transforms(
     hue_shift_limit: int = DEFAULT_HUE_SHIFT_LIMIT,
     sat_shift_limit: int = DEFAULT_SAT_SHIFT_LIMIT,
     val_shift_limit: int = DEFAULT_VAL_SHIFT_LIMIT,
-    mean: Tuple[float, float, float] = IMAGENET_MEAN,
-    std: Tuple[float, float, float] = IMAGENET_STD,
+    mean: Tuple[float, float, float] = COATNET_1_MEAN,
+    std: Tuple[float, float, float] = COATNET_1_STD,
 ) -> A.Compose:
     """Build the conservative TRAIN-ONLY augmentation pipeline.
 
@@ -238,7 +235,7 @@ def get_train_transforms(
         2. Rotate                    -- +/-15 degrees, border_mode=REFLECT_101
         3. RandomBrightnessContrast -- brightness/contrast limits +/-0.15
         4. HueSaturationValue        -- hue=5, saturation=10, value=10
-    followed by ImageNet Normalize + ToTensorV2. CLAHE is not applied here;
+    followed by CoAtNet-1 Normalize + ToTensorV2. CLAHE is not applied here;
     it has already been performed once by the offline preprocessing pipeline.
 
     Note on pipeline order: Design Doc Part 2 lists the DataLoader-time
@@ -248,7 +245,7 @@ def get_train_transforms(
     run on uint8/array images, not on an already-tensorized float. This
     function implements the equivalent,
     Albumentations-native ordering that reaches the same end state (an
-    augmented, ImageNet-normalized tensor): augmentation operates on the
+    augmented, CoAtNet-1-normalized tensor): augmentation operates on the
     raw cached uint8 image, then Normalize (which itself divides by 255
     to reach [0,1] before subtracting mean/dividing by std) runs, then
     ToTensorV2 does the final HWC->CHW tensor conversion.
@@ -313,8 +310,8 @@ def get_train_transforms(
 
 def get_eval_transforms(
     *,
-    mean: Tuple[float, float, float] = IMAGENET_MEAN,
-    std: Tuple[float, float, float] = IMAGENET_STD,
+    mean: Tuple[float, float, float] = COATNET_1_MEAN,
+    std: Tuple[float, float, float] = COATNET_1_STD,
 ) -> A.Compose:
     """Build the normalization-only pipeline shared by ALL splits.
 

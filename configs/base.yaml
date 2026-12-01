@@ -42,8 +42,8 @@ dp-logical-batch-size: 64
 wandb-cm-every: 5
 diagnostic: false
 
-# Experiment 1 only (centralized: <=20 epochs, patience 5; 5 percent warmup = 1 of 20 epochs)
+# Experiment 1 only (centralized: <=20 epochs, patience 20; 5 percent warmup = 1 of 20 epochs)
 centralized-max-epochs: 20
-centralized-patience: 5
+centralized-patience: 20
 centralized-warmup-epochs: 1.0
 centralized-warmup-start-factor: 0.001

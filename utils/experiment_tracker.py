@@ -145,6 +145,10 @@ def sanitize_config(cfg: Mapping[str, Any]) -> Dict[str, Any]:
 
 def run_name(cfg: Mapping[str, Any]) -> str:
     """exp{N}-{algorithm}[-eps{value}] is the experiment id by definition."""
+    override = os.environ.get("WANDB_RUN_NAME")
+    if isinstance(override, str) and override.strip():
+        return override.strip()
+
     name = cfg.get("experiment-id")
     if not isinstance(name, str) or not name.strip():
         raise ValueError("cfg needs a non-empty 'experiment-id' (exp{N}-{algorithm}[-eps{value}])")
@@ -348,9 +352,20 @@ class ExperimentTracker:
             return run_id
         self._wandb = module
         self._ensure_api_key()
+        tracked_config = sanitize_config(cfg)
+        tracked_config["wandb_run_name"] = name
+
+        for env_key, config_key in (
+            ("GIT_COMMIT_SHA", "git_commit_sha"),
+            ("GIT_PARENT_SHA", "git_parent_sha"),
+        ):
+            env_value = os.environ.get(env_key)
+            if env_value:
+                tracked_config[config_key] = env_value
+
         kwargs: Dict[str, Any] = {
             "project": self.project, "entity": self.entity, "name": name, "id": run_id,
-            "config": sanitize_config(cfg), "tags": list(tags if tags is not None else _tags(cfg)),
+            "config": tracked_config, "tags": list(tags if tags is not None else _tags(cfg)),
         }
         if resume:
             kwargs["resume"] = "must"

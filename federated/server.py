@@ -127,12 +127,14 @@ import tempfile
 import time
 from collections import OrderedDict
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Mapping, Optional
+from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 
 import numpy as np
 import pandas as pd
 import torch
 from peft import get_peft_model_state_dict, set_peft_model_state_dict
+
+from preprocessing.dataset import compute_class_weights
 
 from federated import client as _client
 from models.coatnet_lora import NUM_DR_GRADES, create_coatnet_lora_model
@@ -410,6 +412,7 @@ def static_train_config(cfg: Mapping[str, Any]) -> Dict[str, Any]:
         "effective-batch-size": int(cfg["effective-batch-size"]),
         "label-smoothing": float(cfg["label-smoothing"]), "weight-decay": float(cfg["weight-decay"]),
         "num-workers": int(cfg["num-workers"]), "manifest-root": str(cfg["manifest-root"]),
+        "class-weights": [float(v) for v in cfg["class-weights"]],
     }
     if cfg["dp"]:
         out.update({
@@ -483,6 +486,18 @@ def validate_server_config(cfg: Any) -> Dict[str, Any]:
     if problems:
         raise ValueError("invalid server config:\n  " + "\n  ".join(problems))
 
+    try:
+        pooled_weights, pooled_counts = compute_pooled_train_class_weights(
+            out["manifest-root"]
+        )
+    except Exception as exc:
+        raise ValueError(
+            f"could not derive pooled global class weights: {exc}"
+        ) from exc
+
+    out["class-weights"] = pooled_weights
+    out["pooled-train-class-counts"] = pooled_counts
+
     probe = static_train_config(out)
     probe.update({"round": 1, "lr-lora": float(out["lr-lora-peak"]), "lr-head": float(out["lr-head-peak"])})
     if algorithm == "fedprox":
@@ -517,6 +532,8 @@ def build_run_config(
         "lr-min-factor": float(cfg.get("lr-min-factor", 0.1)),
         "weight-decay": float(cfg["weight-decay"]), "label-smoothing": float(cfg["label-smoothing"]),
         "manifest-sha256": dict(manifest_sha256),
+        "class-weights": [float(v) for v in cfg["class-weights"]],
+        "pooled-train-class-counts": [int(v) for v in cfg["pooled-train-class-counts"]],
     }
     if cfg["algorithm"] == "fedprox":
         rc["proximal-mu"] = float(cfg["proximal-mu"])
@@ -931,6 +948,59 @@ def manifest_path(cfg: Mapping[str, Any], client_name: str) -> Path:
 
 def count_train_rows(path: Path) -> int:
     return int((pd.read_csv(path, usecols=["split"])["split"] == "train").sum())
+
+
+def compute_pooled_train_class_weights(
+    manifest_root: Any,
+) -> Tuple[List[float], List[int]]:
+    """Compute one common class-weight vector from all four train splits."""
+    root = Path(manifest_root)
+    client_labels = []
+
+    for client_name in CLIENT_NAMES:
+        path = root / f"{client_name}_manifest.csv"
+        frame = pd.read_csv(path, usecols=["split", "label"])
+        train_labels = frame.loc[
+            frame["split"].astype(str) == "train", "label"
+        ]
+
+        if train_labels.empty:
+            raise ValueError(f"{client_name} has no training rows")
+
+        numeric = pd.to_numeric(train_labels, errors="raise").to_numpy(
+            dtype=np.float64
+        )
+
+        if not np.isfinite(numeric).all():
+            raise ValueError(f"{client_name} has non-finite train labels")
+        if not np.equal(numeric, np.floor(numeric)).all():
+            raise ValueError(f"{client_name} has non-integer train labels")
+
+        labels = numeric.astype(np.int64)
+        if np.any(labels < 0) or np.any(labels >= NUM_DR_GRADES):
+            raise ValueError(f"{client_name} has out-of-range train labels")
+
+        client_labels.append(labels)
+
+    pooled_labels = np.concatenate(client_labels)
+    counts = np.bincount(pooled_labels, minlength=NUM_DR_GRADES)
+
+    if np.any(counts == 0):
+        raise ValueError(f"Not all grades occur in pooled training data: {counts.tolist()}")
+
+    weights = np.asarray(
+        compute_class_weights(pooled_labels, num_classes=NUM_DR_GRADES),
+        dtype=np.float64,
+    )
+
+    if weights.shape != (NUM_DR_GRADES,) or not np.isfinite(weights).all() or np.any(weights <= 0):
+        raise ValueError(f"Invalid pooled class weights: {weights.tolist()}")
+
+    mean_weight = float(np.dot(counts, weights) / counts.sum())
+    if not np.isclose(mean_weight, 1.0, rtol=1e-9, atol=1e-9):
+        raise ValueError(f"Pooled class weights have weighted mean {mean_weight}, expected 1")
+
+    return weights.tolist(), counts.astype(np.int64).tolist()
 
 
 def verify_calibration(payload: Mapping[str, Any], cfg: Mapping[str, Any], train_sizes: Mapping[str, int]) -> None:

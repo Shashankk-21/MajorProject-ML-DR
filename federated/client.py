@@ -47,8 +47,9 @@ HARD RULES this file implements (each was a bug found in validation):
   5. The optimizer is built fresh every round, never persisted. Two AdamW
      groups (LoRA lr-lora, head lr-head) sent by the server each round;
      no scheduler (FL's LR is round-level, set by the server).
-  6. No Mixup, no WeightedRandomSampler. Class weights come from THIS
-     client's own train labels only.
+  6. No Mixup, no WeightedRandomSampler. Class weights are derived once
+     by the server from pooled training labels and are identical across
+     all four clients.
   7. Weights move as get/set_peft_model_state_dict on the original
      (unwrapped) peft model, with the key-set + shape comparison before
      loading and the missing/unexpected-key inspection after (same rules as
@@ -145,7 +146,7 @@ from models.coatnet_lora import (
     freeze_bn_eval,
     split_trainable_parameters,
 )
-from preprocessing.dataset import compute_class_weights, get_dataloaders
+from preprocessing.dataset import get_dataloaders
 
 # 64 is locked by the training-phase decisions (Section 4). This local constant
 # is a deliberate drift guard, not a second source of truth to edit: the
@@ -345,6 +346,18 @@ def _validate_cfg(cfg: Any, *, for_train: bool) -> None:
     else:
         check(_TRAIN_KEYS)
         check_round_bounds()
+
+        class_weights = cfg.get("class-weights")
+        if (
+            not isinstance(class_weights, (list, tuple))
+            or len(class_weights) != NUM_DR_GRADES
+            or any(not _is_num(value) or float(value) <= 0 for value in class_weights)
+        ):
+            problems.append(
+                f"'class-weights' must contain exactly {NUM_DR_GRADES} "
+                "finite positive numeric values"
+            )
+
         if _is_num(cfg.get("label-smoothing")) and not cfg["label-smoothing"] < 1:
             problems.append(f"'label-smoothing' must be < 1, got {cfg['label-smoothing']!r}")
 
@@ -663,14 +676,21 @@ def _train_loader(client: str, manifest: Path, batch_size: int, num_workers: int
     )[0]
 
 
-def _own_class_weights(train_loader: Any, device: torch.device) -> torch.Tensor:
-    """Class weights from THIS client's own train labels only -- counts are
-    never pooled across clients (strict isolation)."""
-    if len(train_loader.dataset) == 0:
-        raise ValueError("this client's train split is empty")
-    labels = train_loader.dataset.data["label"].to_numpy()
-    weights = np.asarray(compute_class_weights(labels), dtype=np.float64)
-    return torch.as_tensor(weights, dtype=torch.float32).to(device)
+def _global_class_weights(cfg: Mapping[str, Any], device: torch.device) -> torch.Tensor:
+    """Use the same server-derived pooled class weights on every client."""
+    values = cfg.get("class-weights")
+    if (
+        not isinstance(values, (list, tuple))
+        or len(values) != NUM_DR_GRADES
+        or any(not _is_num(value) or float(value) <= 0 for value in values)
+    ):
+        raise ValueError(
+            f"server must supply exactly {NUM_DR_GRADES} finite positive global class weights"
+        )
+
+    weights = np.asarray(values, dtype=np.float64)
+    logger.info("Using pooled global class weights: %s", weights.tolist())
+    return torch.as_tensor(weights, dtype=torch.float32, device=device)
 
 
 # ---------------------------------------------------------------------------
@@ -774,7 +794,7 @@ def _train_impl(client, partition_id, cfg, global_state, accountant_states) -> D
     batch_size = cfg["dp-logical-batch-size"] if dp else cfg["physical-batch-size"]
     train_loader = _train_loader(client, manifest, batch_size, cfg["num-workers"], seed)
     num_examples = len(train_loader.dataset)
-    class_weights = _own_class_weights(train_loader, device)
+    class_weights = _global_class_weights(cfg, device)
 
     lora_params, head_params = split_trainable_parameters(model)
     optimizer = AdamW(
